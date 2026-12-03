@@ -6,11 +6,46 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
+    function isBootstrapAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'guocheju@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
     function isAdmin() {
       return request.auth != null && (
-        request.auth.token.email == 'guocheju@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        isBootstrapAdmin() ||
+        (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+          && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.email == request.auth.token.email
+        )
       );
+    }
+
+    function validAdminAuditEntry() {
+      return request.resource.data.keys().hasOnly([
+          'action', 'targetType', 'targetId', 'targetLabel', 'summary',
+          'actorUid', 'actorEmail', 'createdAt'
+        ])
+        && request.resource.data.action is string
+        && request.resource.data.action in [
+          'method.create', 'method.update', 'method.publish', 'method.unpublish',
+          'method.delete', 'catalog.import',
+          'course.create', 'course.update', 'course.publish', 'course.unpublish',
+          'admin.add', 'admin.remove'
+        ]
+        && request.resource.data.targetType is string
+        && request.resource.data.targetType in ['method', 'catalog', 'course', 'admin']
+        && request.resource.data.targetId is string
+        && request.resource.data.targetId.size() > 0
+        && request.resource.data.targetId.size() <= 128
+        && request.resource.data.targetLabel is string
+        && request.resource.data.targetLabel.size() <= 120
+        && request.resource.data.summary is string
+        && request.resource.data.summary.size() <= 240
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.actorEmail == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
     }
 
     match /methods/{methodId} {
@@ -24,13 +59,30 @@ service cloud.firestore {
     }
 
     match /admins/{adminId} {
-      allow read: if owns(adminId) || isAdmin();
-      allow create, update, delete: if isAdmin();
+      allow get: if isAdmin() && (isBootstrapAdmin() || owns(adminId));
+      allow list: if isBootstrapAdmin();
+      allow create: if isBootstrapAdmin()
+        && request.resource.data.keys().hasOnly(['email', 'createdAt', 'createdBy'])
+        && request.resource.data.email is string
+        && request.resource.data.email.size() > 0
+        && request.resource.data.email.size() <= 254
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.createdBy == request.auth.uid;
+      allow update: if false;
+      allow delete: if isBootstrapAdmin()
+        && adminId != request.auth.uid
+        && resource.data.email != 'guocheju@gmail.com';
+    }
+
+    match /adminAudit/{auditId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && validAdminAuditEntry();
+      allow update, delete: if false;
     }
 
     match /users/{userId} {
       allow create, update: if owns(userId);
-      allow read: if owns(userId) || isAdmin();
+      allow read: if owns(userId);
       allow delete: if false;
 
       match /favorites/{methodId} {
@@ -38,7 +90,7 @@ service cloud.firestore {
       }
 
       match /practice/{methodId} {
-        allow read: if owns(userId) || isAdmin();
+        allow read: if owns(userId);
         allow create, update: if owns(userId);
         allow delete: if false;
       }
@@ -52,12 +104,11 @@ service cloud.firestore {
       }
 
       match /daily/{date} {
-        allow read: if owns(userId) || isAdmin();
-        allow create, update, delete: if owns(userId);
+        allow read, create, update, delete: if owns(userId);
       }
 
       match /activity/{date} {
-        allow read: if owns(userId) || isAdmin();
+        allow read: if owns(userId);
         allow create, update: if owns(userId);
         allow delete: if false;
       }
@@ -77,14 +128,6 @@ service cloud.firestore {
         && request.resource.data.weekKey is string
         && request.resource.data.updatedAt is timestamp;
       allow delete: if owns(userId);
-    }
-
-    match /{path=**}/practice/{methodId} {
-      allow read: if isAdmin();
-    }
-
-    match /{path=**}/activity/{date} {
-      allow read: if isAdmin();
     }
 
     match /{document=**} {

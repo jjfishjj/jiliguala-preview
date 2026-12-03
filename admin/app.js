@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js";
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-auth.js";
-import { collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, getFirestore, serverTimestamp, setDoc, writeBatch } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-firestore.js";
+import { collection, doc, getDoc, getDocs, getFirestore, limit, orderBy, query, runTransaction, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-firestore.js";
 import { firebaseConfig } from "../methods/firebase-config.js";
 
 const app = initializeApp(firebaseConfig);
@@ -24,96 +24,64 @@ function setMessage(element, text, success = false) {
 
 function values(id) { return document.querySelector(id); }
 
-function adminDateKey(date = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
-  const value = Object.fromEntries(parts.map(part => [part.type, part.value]));
-  return `${value.year}-${value.month}-${value.day}`;
+function auditEntryData(user, { action, targetType, targetId, targetLabel, summary }) {
+  if (!user) throw new Error("admin-auth-required");
+  return {
+    action,
+    targetType,
+    targetId: String(targetId).slice(0, 128),
+    targetLabel: String(targetLabel || "").slice(0, 120),
+    summary: String(summary || "").slice(0, 240),
+    actorUid: user.uid,
+    actorEmail: user.email || "",
+    createdAt: serverTimestamp()
+  };
 }
 
-function adminDayOffset(key, offset) {
-  const date = new Date(`${key}T12:00:00+08:00`);
-  date.setDate(date.getDate() + offset);
-  return adminDateKey(date);
+function addAuditEntry(batch, entry) {
+  const auditRef = doc(collection(db, "adminAudit"));
+  batch.set(auditRef, auditEntryData(auth.currentUser, entry));
 }
 
-function adminWeekStart() {
-  const today = adminDateKey();
-  const date = new Date(`${today}T12:00:00+08:00`);
-  return adminDayOffset(today, -((date.getDay() + 6) % 7));
-}
-
-function renderAnalyticsBars(selector, rows, valueLabel = value => String(value)) {
-  const container = values(selector);
-  const max = Math.max(1, ...rows.map(row => row.value));
-  if (!rows.length) { container.innerHTML = '<p class="empty">目前還沒有足夠資料。</p>'; return; }
-  container.replaceChildren(...rows.map(row => {
-    const item = document.createElement("div");
-    item.className = "analytics-bar";
-    const label = document.createElement("span");
-    label.textContent = row.label;
-    const track = document.createElement("div");
-    track.className = "analytics-track";
-    const bar = document.createElement("i");
-    bar.style.width = `${Math.round((row.value / max) * 100)}%`;
-    track.append(bar);
-    const value = document.createElement("strong");
-    value.textContent = valueLabel(row.value, row);
-    item.append(label, track, value);
-    return item;
-  }));
-}
-
-async function loadAnalytics() {
-  values("#analytics-status").textContent = "正在讀取會員學習資料…";
+async function loadAuditLog() {
+  const list = values("#audit-list");
+  const status = values("#audit-status");
+  status.textContent = "正在讀取操作紀錄…";
   try {
-    const [profilesSnapshot, practiceSnapshot, activitySnapshot] = await Promise.all([
-      getDocs(collection(db, "users")),
-      getDocs(collectionGroup(db, "practice")),
-      getDocs(collectionGroup(db, "activity"))
-    ]);
-    const profiles = profilesSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-    const totalPractices = profiles.reduce((sum, item) => sum + (item.practiceCount || 0), 0);
-    const weekStart = adminWeekStart();
-    const active = profiles.filter(item => item.lastPracticeDate >= weekStart).length;
-    values("#analytics-members").textContent = profiles.length;
-    values("#analytics-practices").textContent = totalPractices;
-    values("#analytics-active").textContent = active;
-    values("#analytics-average").textContent = profiles.length ? (totalPractices / profiles.length).toFixed(1) : "0";
-
-    const today = adminDateKey();
-    const days = Array.from({ length: 7 }, (_, index) => adminDayOffset(today, index - 6));
-    const dailyCounts = new Map(days.map(day => [day, 0]));
-    activitySnapshot.docs.forEach(item => { if (dailyCounts.has(item.id)) dailyCounts.set(item.id, dailyCounts.get(item.id) + (item.data().count || 0)); });
-    const maxDaily = Math.max(1, ...dailyCounts.values());
-    values("#admin-trend").replaceChildren(...days.map(day => {
-      const count = dailyCounts.get(day);
-      const column = document.createElement("div");
-      column.innerHTML = `<b>${count}</b><i style="height:${Math.max(4, Math.round((count / maxDaily) * 105))}px"></i><span>${day.slice(5)}</span>`;
-      return column;
-    }));
-
-    const methodCounts = new Map();
-    const completedByUser = new Map();
-    practiceSnapshot.docs.forEach(item => {
-      const data = item.data();
-      const userId = item.ref.parent.parent?.id;
-      methodCounts.set(item.id, (methodCounts.get(item.id) || 0) + (data.count || 0));
-      if (userId) {
-        if (!completedByUser.has(userId)) completedByUser.set(userId, new Set());
-        completedByUser.get(userId).add(item.id);
-      }
-    });
-    const popular = [...methodCounts.entries()].map(([id, value]) => ({ label: methods.find(method => method.id === id)?.title || id, value })).sort((a, b) => b.value - a.value).slice(0, 5);
-    renderAnalyticsBars("#popular-methods", popular, value => `${value} 次`);
-
-    const courseRows = courses.filter(course => course.published !== false).map(course => {
-      const completed = [...completedByUser.values()].filter(ids => (course.methodIds || []).every(id => ids.has(id))).length;
-      return { label: course.title, value: completed, members: profiles.length };
-    });
-    renderAnalyticsBars("#course-analytics", courseRows, (value, row) => `${value}/${row.members}`);
-    values("#analytics-status").textContent = `資料更新於 ${new Intl.DateTimeFormat("zh-TW", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Taipei" }).format(new Date())}`;
+    const snapshot = await getDocs(query(collection(db, "adminAudit"), orderBy("createdAt", "desc"), limit(40)));
+    list.replaceChildren();
+    if (snapshot.empty) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = "目前沒有操作紀錄。";
+      list.append(empty);
+    } else {
+      snapshot.docs.forEach(item => {
+        const entry = item.data();
+        const row = document.createElement("li");
+        const heading = document.createElement("strong");
+        const actionLabels = {
+          "method.create": "新增方法", "method.update": "更新方法", "method.publish": "上架方法",
+          "method.unpublish": "下架方法", "method.delete": "刪除方法", "catalog.import": "匯入方法目錄",
+          "course.create": "新增課程", "course.update": "更新課程", "course.publish": "上架課程",
+          "course.unpublish": "下架課程", "admin.add": "授予管理權", "admin.remove": "移除管理權"
+        };
+        heading.textContent = `${entry.targetLabel || entry.targetId} · ${actionLabels[entry.action] || entry.action}`;
+        const detail = document.createElement("span");
+        detail.textContent = `${entry.summary || ""} · ${entry.actorEmail || entry.actorUid}`;
+        const time = document.createElement("time");
+        const date = entry.createdAt?.toDate?.();
+        if (date) {
+          time.dateTime = date.toISOString();
+          time.textContent = new Intl.DateTimeFormat("zh-TW", { dateStyle: "short", timeStyle: "short", timeZone: "Asia/Taipei" }).format(date);
+        } else time.textContent = "時間載入中";
+        row.append(heading, detail, time);
+        list.append(row);
+      });
+    }
+    status.textContent = `最近 ${snapshot.size} 筆紀錄（最多顯示 40 筆）`;
   } catch {
-    values("#analytics-status").textContent = "統計資料暫時無法讀取，請確認 Firestore 規則已部署。";
+    status.textContent = "操作紀錄無法讀取，請確認 Firestore 管理員規則已部署。";
   }
 }
 
@@ -314,13 +282,13 @@ function renderCourses() {
   }));
 }
 
-async function updateMethodCourses(methodId) {
+function updateMethodCourses(methodId, batch) {
   const selected = new Set([...document.querySelectorAll('[name="method-course"]:checked')].map(input => input.value));
-  await Promise.all(courses.map(course => {
+  courses.forEach(course => {
     const ids = (course.methodIds || []).filter(id => id !== methodId);
     if (selected.has(course.id)) ids.push(methodId);
-    return setDoc(doc(db, "courses", course.id), { methodIds: ids, updatedAt: serverTimestamp() }, { merge: true });
-  }));
+    batch.set(doc(db, "courses", course.id), { methodIds: ids, updatedAt: serverTimestamp() }, { merge: true });
+  });
 }
 
 async function loadDefaultMethods() {
@@ -335,12 +303,28 @@ async function loadDefaultMethods() {
 }
 
 async function authorize(user) {
-  const assigned = await getDoc(doc(db, "admins", user.uid));
-  if (user.email !== bootstrapEmail && !assigned.exists()) return false;
-  if (user.email === bootstrapEmail && !assigned.exists()) {
-    await setDoc(doc(db, "admins", user.uid), { email: user.email, createdAt: serverTimestamp() });
+  const adminRef = doc(db, "admins", user.uid);
+  if (user.email?.toLowerCase() === bootstrapEmail) {
+    const auditRef = doc(collection(db, "adminAudit"));
+    await runTransaction(db, async transaction => {
+      const assigned = await transaction.get(adminRef);
+      if (!assigned.exists()) {
+        transaction.set(adminRef, { email: user.email, createdAt: serverTimestamp(), createdBy: user.uid });
+        transaction.set(auditRef, auditEntryData(user, {
+          action: "admin.add", targetType: "admin", targetId: user.uid,
+          targetLabel: user.email, summary: "初始化初始管理員"
+        }));
+      }
+    });
+    return true;
   }
-  return true;
+  try {
+    const assigned = await getDoc(adminRef);
+    return assigned.exists() && assigned.data().email === user.email;
+  } catch (error) {
+    if (error?.code === "permission-denied") return false;
+    throw error;
+  }
 }
 
 document.querySelector("#google-login").addEventListener("click", async () => {
@@ -355,29 +339,53 @@ document.querySelector("#email-login").addEventListener("submit", async event =>
 });
 
 onAuthStateChanged(auth, async user => {
-  if (!user) { loginView.hidden = false; adminView.hidden = true; return; }
+  if (!user) {
+    window.JILIGUALA_ADMIN_AUTHORIZED = null;
+    loginView.hidden = false;
+    adminView.hidden = true;
+    return;
+  }
   try {
     if (!(await authorize(user))) {
+      window.JILIGUALA_ADMIN_AUTHORIZED = null;
       await signOut(auth);
       setMessage(values("#login-message"), "這個帳號沒有管理員權限。");
       return;
     }
     loginView.hidden = true;
     adminView.hidden = false;
+    values("#manager-admin").hidden = user.email?.toLowerCase() !== bootstrapEmail;
     values("#admin-identity").textContent = `目前登入：${user.email}`;
     await loadContent();
-    await loadAnalytics();
-  } catch { setMessage(values("#login-message"), "無法確認管理員權限，請稍後再試。"); }
+    await loadAuditLog();
+    window.JILIGUALA_ADMIN_AUTHORIZED = user;
+    window.dispatchEvent(new CustomEvent("jiliguala:admin-authorized", { detail: user }));
+  } catch {
+    window.JILIGUALA_ADMIN_AUTHORIZED = null;
+    setMessage(values("#login-message"), "無法確認管理員權限，請稍後再試。");
+  }
 });
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const id = values("#method-id").value.trim();
   try {
-    await setDoc(doc(db, "methods", id), methodFromForm(), { merge: true });
-    await updateMethodCourses(id);
+    const existing = methods.some(method => method.id === id);
+    const data = methodFromForm();
+    const batch = writeBatch(db);
+    batch.set(doc(db, "methods", id), data, { merge: true });
+    updateMethodCourses(id, batch);
+    addAuditEntry(batch, {
+      action: existing ? "method.update" : "method.create",
+      targetType: "method",
+      targetId: id,
+      targetLabel: data.title,
+      summary: existing ? "更新方法內容與課程關聯" : "新增學習方法"
+    });
+    await batch.commit();
     setMessage(message, "方法已儲存並同步到網站。", true);
     await loadContent();
+    await loadAuditLog();
   } catch { setMessage(message, "方法儲存失敗，請檢查管理員權限。"); }
 });
 
@@ -388,17 +396,26 @@ values("#method-list").addEventListener("click", async event => {
   if (!method) return;
   if (button.dataset.action === "edit") { fillForm(method); return; }
   if (button.dataset.action === "toggle") {
-    await setDoc(doc(db, "methods", method.id), { published: method.published === false, updatedAt: serverTimestamp() }, { merge: true });
+    const published = method.published === false;
+    const batch = writeBatch(db);
+    batch.set(doc(db, "methods", method.id), { published, updatedAt: serverTimestamp() }, { merge: true });
+    addAuditEntry(batch, { action: published ? "method.publish" : "method.unpublish", targetType: "method", targetId: method.id, targetLabel: method.title, summary: published ? "上架方法" : "下架方法" });
+    await batch.commit();
     await loadContent();
+    await loadAuditLog();
     return;
   }
   if (button.dataset.action === "delete" && window.confirm(`確定刪除「${method.title}」？`)) {
+    const batch = writeBatch(db);
     if (defaultIds.has(method.id)) {
-      await setDoc(doc(db, "methods", method.id), { published: false, updatedAt: serverTimestamp() }, { merge: true });
+      batch.set(doc(db, "methods", method.id), { published: false, updatedAt: serverTimestamp() }, { merge: true });
     } else {
-      await deleteDoc(doc(db, "methods", method.id));
+      batch.delete(doc(db, "methods", method.id));
     }
+    addAuditEntry(batch, { action: "method.delete", targetType: "method", targetId: method.id, targetLabel: method.title, summary: defaultIds.has(method.id) ? "內建方法改為下架" : "刪除自訂方法" });
+    await batch.commit();
     await loadContent();
+    await loadAuditLog();
   }
 });
 
@@ -411,8 +428,10 @@ values("#seed-methods").addEventListener("click", async () => {
       const { id, ...data } = method;
       batch.set(doc(db, "methods", id), { ...data, sortOrder: index, published: true, updatedAt: serverTimestamp() }, { merge: true });
     });
+    addAuditEntry(batch, { action: "catalog.import", targetType: "catalog", targetId: "built-in-methods", targetLabel: "內建方法目錄", summary: `匯入或更新 ${defaults.length} 種方法` });
     await batch.commit();
     await loadContent();
+    await loadAuditLog();
     setMessage(message, `已匯入 ${defaults.length} 種方法。`, true);
   } catch { setMessage(message, "匯入失敗，請稍後再試。"); }
 });
@@ -423,16 +442,26 @@ courseForm.addEventListener("submit", async event => {
   const id = values("#course-id").value.trim();
   const methodIds = [...values("#course-methods").selectedOptions].map(option => option.value);
   try {
-    await setDoc(doc(db, "courses", id), {
+    const existing = courses.some(course => course.id === id);
+    const data = {
       title: values("#course-title").value.trim(),
       description: values("#course-description").value.trim(),
       methodIds,
       sortOrder: Number(values("#course-order").value),
       published: values("#course-published").checked,
       updatedAt: serverTimestamp()
-    }, { merge: true });
+    };
+    const batch = writeBatch(db);
+    batch.set(doc(db, "courses", id), data, { merge: true });
+    addAuditEntry(batch, {
+      action: existing ? "course.update" : "course.create", targetType: "course",
+      targetId: id, targetLabel: data.title,
+      summary: existing ? "更新課程內容與方法順序" : "新增課程"
+    });
+    await batch.commit();
     setMessage(values("#course-message"), "課程與方法順序已儲存。", true);
     await loadContent();
+    await loadAuditLog();
   } catch { setMessage(values("#course-message"), "課程儲存失敗，請稍後再試。"); }
 });
 
@@ -443,11 +472,20 @@ values("#course-list").addEventListener("click", async event => {
   if (!course) return;
   if (button.dataset.action === "edit-course") { fillCourseForm(course); return; }
   if (button.dataset.action === "toggle-course") {
-    await setDoc(doc(db, "courses", course.id), { published: course.published === false, updatedAt: serverTimestamp() }, { merge: true });
+    const published = course.published === false;
+    const batch = writeBatch(db);
+    batch.set(doc(db, "courses", course.id), { published, updatedAt: serverTimestamp() }, { merge: true });
+    addAuditEntry(batch, {
+      action: published ? "course.publish" : "course.unpublish", targetType: "course",
+      targetId: course.id, targetLabel: course.title,
+      summary: published ? "上架課程" : "下架課程"
+    });
+    await batch.commit();
     await loadContent();
+    await loadAuditLog();
   }
 });
 
 values("#reset-course").addEventListener("click", resetCourseForm);
-values("#refresh-analytics").addEventListener("click", loadAnalytics);
+values("#refresh-audit").addEventListener("click", loadAuditLog);
 values("#logout").addEventListener("click", () => signOut(auth));
