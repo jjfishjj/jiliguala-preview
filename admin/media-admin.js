@@ -1,6 +1,6 @@
 import { getApp, getApps, initializeApp } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-auth.js";
-import { collection, deleteDoc, doc, getDoc, getDocs, getFirestore, serverTimestamp, setDoc } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-firestore.js";
+import { collection, doc, getDoc, getDocs, getFirestore, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-firestore.js";
 import { deleteObject, getDownloadURL, getMetadata, getStorage, ref, uploadBytesResumable } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-storage.js";
 import { firebaseConfig } from "../methods/firebase-config.js";
 
@@ -15,12 +15,28 @@ const page = document.querySelector("#admin-view");
 const heroRef = ref(storage, "site-images/homepage/hero");
 let currentUser = null;
 let mediaMethods = [];
+let initializedAdminUid = null;
 
 function byId(id) { return document.getElementById(id); }
 
 function setStatus(element, text, success = false) {
   element.textContent = text;
   element.classList.toggle("success", success);
+}
+
+function addAdminAudit(batch, { action, targetId, targetLabel, summary }) {
+  if (!currentUser) throw new Error("admin-auth-required");
+  const auditRef = doc(collection(db, "adminAudit"));
+  batch.set(auditRef, {
+    action,
+    targetType: "admin",
+    targetId: String(targetId).slice(0, 128),
+    targetLabel: String(targetLabel || "").slice(0, 120),
+    summary: String(summary || "").slice(0, 240),
+    actorUid: currentUser.uid,
+    actorEmail: currentUser.email || "",
+    createdAt: serverTimestamp()
+  });
 }
 
 function safeImageUrl(value) {
@@ -154,6 +170,7 @@ async function loadAdmins() {
       details.append(email, uid);
       const isBootstrap = manager.email?.toLowerCase() === bootstrapEmail;
       const isSelf = manager.uid === currentUser?.uid;
+      const isLastAdmin = rows.length <= 1;
       const badge = document.createElement("span");
       badge.className = "manager-badge";
       badge.textContent = isBootstrap ? "初始管理員" : isSelf ? "目前帳號" : "管理員";
@@ -163,8 +180,8 @@ async function loadAdmins() {
       remove.textContent = "移除權限";
       remove.dataset.uid = manager.uid;
       remove.dataset.email = manager.email || "";
-      remove.disabled = isBootstrap || isSelf;
-      remove.title = remove.disabled ? "不能移除初始管理員或目前登入帳號" : "移除此帳號的管理權限";
+      remove.disabled = isBootstrap || isSelf || isLastAdmin;
+      remove.title = isBootstrap ? "初始管理員不可移除" : isSelf ? "不能移除目前登入帳號" : isLastAdmin ? "至少保留一位管理員" : "移除此帳號的管理權限";
       item.append(details, badge, remove);
       target.append(item);
     });
@@ -175,17 +192,6 @@ async function loadAdmins() {
     message.textContent = displayStorageError(error);
     target.append(message);
   }
-}
-
-async function isAuthorized(user) {
-  if (user.email === bootstrapEmail) {
-    const adminRef = doc(db, "admins", user.uid);
-    const assigned = await getDoc(adminRef);
-    if (!assigned.exists()) await setDoc(adminRef, { email: user.email, createdAt: serverTimestamp() }, { merge: true });
-    return true;
-  }
-  const assigned = await getDoc(doc(db, "admins", user.uid));
-  return assigned.exists();
 }
 
 async function uploadHero() {
@@ -285,13 +291,17 @@ byId("manager-form").addEventListener("submit", async event => {
   const email = byId("manager-email").value.trim().toLowerCase();
   if (!/^[A-Za-z0-9:_-]{1,128}$/.test(uid)) { setStatus(status, "Firebase UID 僅能使用英數字、冒號、底線或連字號。"); return; }
   try {
-    const existing = await getDoc(doc(db, "admins", uid));
+    const adminRef = doc(db, "admins", uid);
+    const existing = await getDoc(adminRef);
     if (existing.exists()) { setStatus(status, "這個 UID 已經有管理員權限。"); return; }
-    await setDoc(doc(db, "admins", uid), {
+    const batch = writeBatch(db);
+    batch.set(adminRef, {
       email,
       createdAt: serverTimestamp(),
       createdBy: currentUser.uid
     });
+    addAdminAudit(batch, { action: "admin.add", targetId: uid, targetLabel: email, summary: "授予管理員權限" });
+    await batch.commit();
     byId("manager-form").reset();
     setStatus(status, "已授予管理權。對方下次使用此 Firebase 帳號登入即可管理。", true);
     await loadAdmins();
@@ -305,9 +315,19 @@ byId("manager-list").addEventListener("click", async event => {
   if (!button || button.disabled) return;
   const uid = button.dataset.uid;
   if (uid === currentUser?.uid || button.dataset.email?.toLowerCase() === bootstrapEmail) return;
+  if (Number.parseInt(byId("manager-total").textContent, 10) <= 1) {
+    setStatus(byId("manager-status"), "至少保留一位管理員，無法移除最後一位。");
+    return;
+  }
   if (!window.confirm(`移除 ${button.dataset.email || uid} 的管理權限？`)) return;
   try {
-    await deleteDoc(doc(db, "admins", uid));
+    const adminRef = doc(db, "admins", uid);
+    const existing = await getDoc(adminRef);
+    if (!existing.exists()) { setStatus(byId("manager-status"), "管理員名單已更新，請重新整理後再試。"); await loadAdmins(); return; }
+    const batch = writeBatch(db);
+    batch.delete(adminRef);
+    addAdminAudit(batch, { action: "admin.remove", targetId: uid, targetLabel: button.dataset.email || uid, summary: "移除管理員權限" });
+    await batch.commit();
     setStatus(byId("manager-status"), "已移除管理權限。", true);
     await loadAdmins();
   } catch (error) {
@@ -320,13 +340,27 @@ byId("method-image-file").addEventListener("change", () => setStatus(byId("metho
 window.addEventListener("jiliguala:admin-methods-loaded", event => setMethods(event.detail));
 if (Array.isArray(window.JILIGUALA_ADMIN_METHODS)) setMethods(window.JILIGUALA_ADMIN_METHODS);
 
-onAuthStateChanged(auth, async user => {
-  currentUser = user;
-  if (!user || !page) return;
+async function initializeAdminTools(user) {
+  if (!user || !page || initializedAdminUid === user.uid) return;
+  initializedAdminUid = user.uid;
   try {
-    if (!(await isAuthorized(user))) return;
-    await Promise.all([loadAdmins(), refreshHeroPreview()]);
+    const tasks = [refreshHeroPreview()];
+    if (user.email?.toLowerCase() === bootstrapEmail) tasks.push(loadAdmins());
+    await Promise.all(tasks);
   } catch {
+    initializedAdminUid = null;
     setStatus(byId("manager-status"), "無法確認管理員權限，請重新登入或稍後再試。");
   }
+}
+
+window.addEventListener("jiliguala:admin-authorized", event => {
+  if (event.detail?.uid === currentUser?.uid) void initializeAdminTools(event.detail);
 });
+
+onAuthStateChanged(auth, user => {
+  currentUser = user;
+  if (!user) { initializedAdminUid = null; return; }
+  if (window.JILIGUALA_ADMIN_AUTHORIZED?.uid === user.uid) void initializeAdminTools(user);
+});
+
+if (window.JILIGUALA_ADMIN_AUTHORIZED?.uid) void initializeAdminTools(window.JILIGUALA_ADMIN_AUTHORIZED);
