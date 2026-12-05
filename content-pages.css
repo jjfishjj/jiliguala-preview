@@ -100,6 +100,10 @@
 .next-card { min-height: 220px; position: relative; overflow: hidden; display: block; padding: 26px 30px; border: 1px solid #e4e7dd; border-radius: 14px; background: #f4f6ef; transition: transform .2s ease, box-shadow .2s ease; }
 .next-card:hover { transform: translateY(-4px); box-shadow: var(--shadow); }
 .next-stories { background: #f8f2e4; }
+.next-blog { background: #eff4e7; }
+.next-blog .next-symbol { color: rgba(47,109,79,.22); font-size: 48px; }
+.next-vark { background: #eaf1f1; }
+.next-vark .next-symbol { color: rgba(59,112,128,.24); font-size: 38px; }
 .next-index { color: var(--green); font-size: 10px; font-weight: 900; letter-spacing: .1em; }
 .next-symbol { position: absolute; top: 16px; right: 25px; color: rgba(47,109,79,.15); font: 900 62px ui-monospace, monospace; }
 .next-stories .next-symbol { color: rgba(233,148,85,.3); font-size: 44px; }

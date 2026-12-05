@@ -2,6 +2,8 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/13.0.0/firebas
 import { getAuth, GoogleAuthProvider, onAuthStateChanged, signInWithEmailAndPassword, signInWithPopup, signOut } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-auth.js";
 import { collection, doc, getDoc, getDocs, getFirestore, limit, orderBy, query, runTransaction, serverTimestamp, writeBatch } from "https://www.gstatic.com/firebasejs/13.0.0/firebase-firestore.js";
 import { firebaseConfig } from "../methods/firebase-config.js";
+import { aggregateVarkResults } from "./vark-statistics.mjs";
+import { MODALITIES } from "../vark/assessment.mjs";
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -98,6 +100,96 @@ async function loadAuditLog() {
     status.textContent = `最近 ${snapshot.size} 筆紀錄（最多顯示 40 筆）`;
   } catch {
     status.textContent = "操作紀錄無法讀取，請確認 Firestore 管理員規則已部署。";
+  }
+}
+
+function renderVarkBars(container, items, maximum, unit) {
+  container.replaceChildren();
+  items.forEach(({ label, value }) => {
+    const row = document.createElement("div");
+    row.className = "analytics-bar";
+    row.setAttribute("role", "img");
+    row.setAttribute("aria-label", `${label}：${value} ${unit}`);
+    const name = document.createElement("span");
+    name.textContent = label;
+    const track = document.createElement("div");
+    track.className = "analytics-track";
+    track.setAttribute("aria-hidden", "true");
+    const fill = document.createElement("i");
+    fill.style.width = maximum ? `${Math.min(100, (value / maximum) * 100)}%` : "0%";
+    track.append(fill);
+    const amount = document.createElement("strong");
+    amount.textContent = `${value} ${unit}`;
+    row.append(name, track, amount);
+    container.append(row);
+  });
+}
+
+function renderVarkSummary(stats) {
+  const leaders = stats.total
+    ? MODALITIES.filter(modality => stats.averages[modality.key] === Math.max(...Object.values(stats.averages)))
+    : [];
+  const recentCount = stats.lastSevenDays.reduce((sum, day) => sum + day.count, 0);
+  const cards = [
+    { label: "匿名提交樣本", value: stats.total, note: "最近最多 1,000 份" },
+    { label: "平均分較高入口", value: leaders.length ? leaders.map(item => item.letter).join("／") : "—", note: leaders.length ? leaders.map(item => item.name).join("、") : "尚無資料" },
+    { label: "最高分並列", value: stats.ties, note: "不歸入單一入口" },
+    { label: "近 7 日提交", value: recentCount, note: "依台灣時間統計" }
+  ];
+  const summary = values("#vark-summary-stats");
+  summary.replaceChildren(...cards.map(card => {
+    const item = document.createElement("article");
+    const label = document.createElement("small");
+    label.textContent = card.label;
+    const value = document.createElement("strong");
+    value.textContent = String(card.value);
+    const note = document.createElement("span");
+    note.textContent = card.note;
+    item.append(label, value, note);
+    return item;
+  }));
+
+  renderVarkBars(values("#vark-average-bars"), MODALITIES.map(modality => ({
+    label: `${modality.letter} · ${modality.name}`,
+    value: stats.averages[modality.key]
+  })), 12, "分");
+  renderVarkBars(values("#vark-dominant-bars"), MODALITIES.map(modality => ({
+    label: `${modality.letter} · ${modality.name}`,
+    value: stats.dominantCounts[modality.key]
+  })), stats.total, "份");
+  values("#vark-dominant-caption").textContent = `單一最高分 · ${stats.total} 份樣本`;
+
+  const trend = values("#vark-trend-chart");
+  const days = stats.lastSevenDays;
+  const maximum = Math.max(1, ...days.map(day => day.count));
+  trend.replaceChildren(...days.map(day => {
+    const column = document.createElement("div");
+    column.setAttribute("role", "img");
+    column.setAttribute("aria-label", `${day.date}：${day.count} 份匿名提交`);
+    const count = document.createElement("b");
+    count.textContent = String(day.count);
+    const bar = document.createElement("i");
+    bar.setAttribute("aria-hidden", "true");
+    bar.style.height = `${Math.max(4, (day.count / maximum) * 74)}%`;
+    const date = document.createElement("span");
+    date.textContent = day.date.slice(5).replace("-", "/");
+    column.append(count, bar, date);
+    return column;
+  }));
+}
+
+async function loadVarkAnalytics() {
+  const status = values("#vark-analytics-status");
+  status.textContent = "正在讀取自願分享的匿名總分…";
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "varkResults"), orderBy("createdAt", "desc"), limit(1000)
+    ));
+    const stats = aggregateVarkResults(snapshot.docs.map(item => item.data()));
+    renderVarkSummary(stats);
+    status.textContent = `已載入 ${snapshot.size} 份匿名提交；圖表只呈現整體彙總，不顯示個別紀錄。`;
+  } catch {
+    status.textContent = "匿名統計目前無法讀取；請確認管理員讀取規則已啟用，個別資料不會在此顯示。";
   }
 }
 
@@ -384,6 +476,7 @@ onAuthStateChanged(auth, async user => {
     values("#admin-identity").textContent = `目前登入：${user.email}`;
     await loadContent();
     await loadAuditLog();
+    await loadVarkAnalytics();
     window.JILIGUALA_ADMIN_AUTHORIZED = user;
     window.dispatchEvent(new CustomEvent("jiliguala:admin-authorized", { detail: user }));
   } catch {
@@ -536,4 +629,5 @@ values("#course-list").addEventListener("click", async event => {
 
 values("#reset-course").addEventListener("click", resetCourseForm);
 values("#refresh-audit").addEventListener("click", loadAuditLog);
+values("#refresh-vark").addEventListener("click", loadVarkAnalytics);
 values("#logout").addEventListener("click", () => signOut(auth));

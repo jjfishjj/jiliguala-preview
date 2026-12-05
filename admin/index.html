@@ -72,6 +72,17 @@
           <div class="manager-list" id="manager-list"><p class="empty">正在載入管理員…</p></div>
           <p class="message" id="manager-status" role="status" aria-live="polite"></p>
         </section>
+        <section class="analytics-admin" aria-labelledby="vark-analytics-title">
+          <div class="library-head"><div><small>VARK PREFERENCE SNAPSHOT</small><h2 id="vark-analytics-title">VARK 匿名統計</h2></div><button class="secondary" id="refresh-vark" type="button">重新整理</button></div>
+          <p class="analytics-status" id="vark-analytics-status" role="status" aria-live="polite">正在讀取自願分享的匿名總分…</p>
+          <div class="analytics-stats" id="vark-summary-stats"></div>
+          <p class="analytics-status">圖表使用最近最多 1,000 份自願提交的四向度總分；不包含姓名、Email、使用者 ID 或逐題答案。並列最高分會另計，不歸入單一入口。</p>
+          <div class="analytics-grid">
+            <section><div class="analytics-heading"><h3>四向度平均分</h3><span>每份總分為 12</span></div><div class="analytics-bars" id="vark-average-bars"></div></section>
+            <section><div class="analytics-heading"><h3>最高分入口分布</h3><span id="vark-dominant-caption">不含並列</span></div><div class="analytics-bars" id="vark-dominant-bars"></div></section>
+            <section class="analytics-wide"><div class="analytics-heading"><h3>最近 7 天匿名提交</h3><span>台灣時間</span></div><div class="admin-trend" id="vark-trend-chart"></div></section>
+          </div>
+        </section>
         <div class="workspace">
           <form class="method-form" id="method-form">
             <div class="form-title"><h2 id="form-heading">新增方法</h2><button class="text-button" id="reset-form" type="button">清空</button></div>

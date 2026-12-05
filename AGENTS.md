@@ -24,6 +24,10 @@ git diff --check
 
 For UI changes, serve the repository locally and verify `/methods/` at desktop and mobile widths. Test signed-out behavior as well as Firebase-backed signed-in behavior when credentials are available.
 
+## VARK and Firestore Emulator tests
+
+Test dependencies are isolated under `tests/` so the static site does not gain a root Node project. From the repository root, run `npm --prefix tests ci` once, then `npm --prefix tests test`. The rules test uses the `demo-jiliguala-methods` project ID and the local Firestore Emulator; it does not deploy rules.
+
 ## GitHub and Vercel
 
 - Create a feature branch for work that needs review, then push it to GitHub. Vercel creates a Preview deployment for the branch or pull request.
