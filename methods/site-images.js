@@ -19,7 +19,7 @@ async function loadUploadedHero() {
     const [url, metadata] = await Promise.all([getDownloadURL(heroRef), getMetadata(heroRef)]);
     heroImage.onerror = () => {
       heroImage.onerror = null;
-      heroImage.src = "../brand/hero-frog.png";
+      heroImage.src = "../brand/hero-frog.webp";
     };
     heroImage.src = withVersion(url, metadata.updated);
   } catch {
