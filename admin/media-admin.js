@@ -24,12 +24,12 @@ function setStatus(element, text, success = false) {
   element.classList.toggle("success", success);
 }
 
-function addAdminAudit(batch, { action, targetId, targetLabel, summary }) {
+function addAdminAudit(batch, { action, targetType = "admin", targetId, targetLabel, summary }, { auditId = null, includeNext = true } = {}) {
   if (!currentUser) throw new Error("admin-auth-required");
-  const auditRef = doc(collection(db, "adminAudit"));
-  batch.set(auditRef, {
+  const id = auditId || doc(collection(db, "adminAudit")).id;
+  batch.set(doc(db, "adminAudit", id), {
     action,
-    targetType: "admin",
+    targetType,
     targetId: String(targetId).slice(0, 128),
     targetLabel: String(targetLabel || "").slice(0, 120),
     summary: String(summary || "").slice(0, 240),
@@ -37,6 +37,13 @@ function addAdminAudit(batch, { action, targetId, targetLabel, summary }) {
     actorEmail: currentUser.email || "",
     createdAt: serverTimestamp()
   });
+  return includeNext
+    ? { auditId: id, nextAuditId: doc(collection(db, "adminAudit")).id }
+    : { auditId: id };
+}
+
+function legacyDeleteAuditId(targetType, targetId) {
+  return `legacy_${targetType}_delete__${targetId}`;
 }
 
 function safeImageUrl(value) {
@@ -238,12 +245,19 @@ async function uploadMethodImage() {
     progress.value = 0;
     const snapshot = await uploadWithProgress(file, methodImagePath(method.id), progress);
     const url = versionedUrl(await getDownloadURL(snapshot.ref), snapshot.metadata.updated);
-    await setDoc(doc(db, "methods", method.id), {
+    const batch = writeBatch(db);
+    const auditLink = addAdminAudit(batch, {
+      action: "method.update", targetType: "method", targetId: method.id,
+      targetLabel: method.title, summary: "更新方法圖片"
+    });
+    batch.set(doc(db, "methods", method.id), {
       imageUrl: url,
       imageUpdatedAt: serverTimestamp(),
       imageUpdatedBy: currentUser.uid,
-      updatedAt: serverTimestamp()
+      updatedAt: serverTimestamp(),
+      ...auditLink
     }, { merge: true });
+    await batch.commit();
     method.imageUrl = url;
     window.JILIGUALA_ADMIN_METHODS = mediaMethods;
     window.dispatchEvent(new CustomEvent("jiliguala:admin-methods-loaded", { detail: mediaMethods }));
@@ -263,12 +277,19 @@ async function removeMethodImage() {
   try {
     try { await deleteObject(ref(storage, methodImagePath(method.id))); }
     catch (error) { if (error?.code !== "storage/object-not-found") throw error; }
-    await setDoc(doc(db, "methods", method.id), {
+    const batch = writeBatch(db);
+    const auditLink = addAdminAudit(batch, {
+      action: "method.update", targetType: "method", targetId: method.id,
+      targetLabel: method.title, summary: "移除方法圖片"
+    });
+    batch.set(doc(db, "methods", method.id), {
       imageUrl: null,
       imageUpdatedAt: serverTimestamp(),
       imageUpdatedBy: currentUser.uid,
-      updatedAt: serverTimestamp()
+      updatedAt: serverTimestamp(),
+      ...auditLink
     }, { merge: true });
+    await batch.commit();
     method.imageUrl = null;
     window.JILIGUALA_ADMIN_METHODS = mediaMethods;
     window.dispatchEvent(new CustomEvent("jiliguala:admin-methods-loaded", { detail: mediaMethods }));
@@ -295,12 +316,15 @@ byId("manager-form").addEventListener("submit", async event => {
     const existing = await getDoc(adminRef);
     if (existing.exists()) { setStatus(status, "這個 UID 已經有管理員權限。"); return; }
     const batch = writeBatch(db);
+    const auditLink = addAdminAudit(batch, {
+      action: "admin.add", targetId: uid, targetLabel: email, summary: "授予管理員權限"
+    });
     batch.set(adminRef, {
       email,
       createdAt: serverTimestamp(),
-      createdBy: currentUser.uid
+      createdBy: currentUser.uid,
+      ...auditLink
     });
-    addAdminAudit(batch, { action: "admin.add", targetId: uid, targetLabel: email, summary: "授予管理員權限" });
     await batch.commit();
     byId("manager-form").reset();
     setStatus(status, "已授予管理權。對方下次使用此 Firebase 帳號登入即可管理。", true);
@@ -325,8 +349,14 @@ byId("manager-list").addEventListener("click", async event => {
     const existing = await getDoc(adminRef);
     if (!existing.exists()) { setStatus(byId("manager-status"), "管理員名單已更新，請重新整理後再試。"); await loadAdmins(); return; }
     const batch = writeBatch(db);
+    addAdminAudit(batch, {
+      action: "admin.remove", targetId: uid, targetLabel: button.dataset.email || uid,
+      summary: "移除管理員權限"
+    }, {
+      auditId: existing.data().nextAuditId || legacyDeleteAuditId("admin", uid),
+      includeNext: false
+    });
     batch.delete(adminRef);
-    addAdminAudit(batch, { action: "admin.remove", targetId: uid, targetLabel: button.dataset.email || uid, summary: "移除管理員權限" });
     await batch.commit();
     setStatus(byId("manager-status"), "已移除管理權限。", true);
     await loadAdmins();

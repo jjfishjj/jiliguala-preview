@@ -22,16 +22,93 @@ service cloud.firestore {
       );
     }
 
+    function validAuditId(auditId) {
+      return auditId is string && auditId.size() > 0 && auditId.size() <= 128;
+    }
+
+    function hasAuditPointers(data) {
+      return data.keys().hasAll(['auditId', 'nextAuditId'])
+        && validAuditId(data.auditId)
+        && validAuditId(data.nextAuditId)
+        && data.auditId != data.nextAuditId;
+    }
+
+    function auditPath(auditId) {
+      return /databases/$(database)/documents/adminAudit/$(auditId);
+    }
+
+    function targetPath(collectionName, targetId) {
+      return /databases/$(database)/documents/$(collectionName)/$(targetId);
+    }
+
+    function deleteAuditId(targetType, targetId, data) {
+      return data.keys().hasAny(['nextAuditId'])
+        ? data.nextAuditId
+        : 'legacy_' + targetType + '_delete__' + targetId;
+    }
+
+    function validAuditReference(auditId, targetType, targetId, actions) {
+      let path = auditPath(auditId);
+      return validAuditId(auditId)
+        && existsAfter(path)
+        && getAfter(path).data.targetType == targetType
+        && getAfter(path).data.targetId == targetId
+        && getAfter(path).data.action in actions
+        && getAfter(path).data.actorUid == request.auth.uid
+        && getAfter(path).data.actorEmail == request.auth.token.email
+        && getAfter(path).data.createdAt == request.time;
+    }
+
+    function validCatalogImportReference(auditId, methodId) {
+      let path = auditPath(auditId);
+      return validAuditId(auditId)
+        && existsAfter(path)
+        && getAfter(path).data.action == 'catalog.import'
+        && getAfter(path).data.targetType == 'catalog'
+        && getAfter(path).data.targetId == 'built-in-methods'
+        && getAfter(path).data.affectedIds is list
+        && getAfter(path).data.affectedIds.hasAny([methodId])
+        && getAfter(path).data.actorUid == request.auth.uid
+        && getAfter(path).data.actorEmail == request.auth.token.email
+        && getAfter(path).data.createdAt == request.time;
+    }
+
+    function validMethodMutation(methodId) {
+      return hasAuditPointers(request.resource.data)
+        && (
+          validAuditReference(request.resource.data.auditId, 'method', methodId, [
+            'method.create', 'method.update', 'method.publish', 'method.unpublish', 'method.delete'
+          ])
+          || validCatalogImportReference(request.resource.data.auditId, methodId)
+        );
+    }
+
+    function validCourseMutation(courseId) {
+      return hasAuditPointers(request.resource.data)
+        && validAuditReference(request.resource.data.auditId, 'course', courseId, [
+          'course.create', 'course.update', 'course.publish', 'course.unpublish'
+        ]);
+    }
+
+    function validAdminCreation(adminId) {
+      return hasAuditPointers(request.resource.data)
+        && validAuditReference(request.resource.data.auditId, 'admin', adminId, ['admin.add']);
+    }
+
+    function validDeleteAudit(targetType, targetId, data, actions) {
+      return validAuditReference(deleteAuditId(targetType, targetId, data), targetType, targetId, actions);
+    }
+
     function validAdminAuditEntry() {
       return request.resource.data.keys().hasOnly([
           'action', 'targetType', 'targetId', 'targetLabel', 'summary',
-          'actorUid', 'actorEmail', 'createdAt'
+          'actorUid', 'actorEmail', 'createdAt', 'affectedIds'
         ])
         && request.resource.data.action is string
         && request.resource.data.action in [
           'method.create', 'method.update', 'method.publish', 'method.unpublish',
           'method.delete', 'catalog.import',
-          'course.create', 'course.update', 'course.publish', 'course.unpublish',
+          'course.create', 'course.update', 'course.publish', 'course.unpublish', 'course.delete',
           'admin.add', 'admin.remove'
         ]
         && request.resource.data.targetType is string
@@ -43,40 +120,134 @@ service cloud.firestore {
         && request.resource.data.targetLabel.size() <= 120
         && request.resource.data.summary is string
         && request.resource.data.summary.size() <= 240
+        && (
+          (request.resource.data.action in [
+            'method.create', 'method.update', 'method.publish', 'method.unpublish', 'method.delete'
+          ] && request.resource.data.targetType == 'method')
+          || (request.resource.data.action == 'catalog.import'
+            && request.resource.data.targetType == 'catalog'
+            && request.resource.data.targetId == 'built-in-methods'
+            && request.resource.data.affectedIds is list
+            && request.resource.data.affectedIds.size() > 0
+            && request.resource.data.affectedIds.size() <= 100)
+          || (request.resource.data.action in [
+            'course.create', 'course.update', 'course.publish', 'course.unpublish', 'course.delete'
+          ] && request.resource.data.targetType == 'course')
+          || (request.resource.data.action in ['admin.add', 'admin.remove']
+            && request.resource.data.targetType == 'admin')
+        )
         && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.actorEmail == request.auth.token.email
         && request.resource.data.createdAt == request.time;
     }
 
+    function linkedMethodWrite(auditId, methodId) {
+      let path = targetPath('methods', methodId);
+      return existsAfter(path)
+        && getAfter(path).data.auditId == auditId
+        && getAfter(path).data.updatedAt == request.time;
+    }
+
+    function linkedCourseWrite(auditId, courseId) {
+      let path = targetPath('courses', courseId);
+      return existsAfter(path)
+        && getAfter(path).data.auditId == auditId
+        && getAfter(path).data.updatedAt == request.time;
+    }
+
+    function linkedAdminAdd(auditId, adminId) {
+      let path = targetPath('admins', adminId);
+      return existsAfter(path)
+        && getAfter(path).data.auditId == auditId
+        && getAfter(path).data.createdAt == request.time;
+    }
+
+    function linkedDelete(collectionName, targetType, targetId, auditId) {
+      let path = targetPath(collectionName, targetId);
+      return exists(path)
+        && !existsAfter(path)
+        && deleteAuditId(targetType, targetId, get(path).data) == auditId;
+    }
+
+    function auditEntryHasLinkedMutation(auditId) {
+      return (
+          request.resource.data.targetType == 'method'
+          && request.resource.data.action in ['method.create', 'method.update', 'method.publish', 'method.unpublish']
+          && linkedMethodWrite(auditId, request.resource.data.targetId)
+        )
+        || (
+          request.resource.data.targetType == 'method'
+          && request.resource.data.action == 'method.delete'
+          && (
+            linkedMethodWrite(auditId, request.resource.data.targetId)
+            || linkedDelete('methods', 'method', request.resource.data.targetId, auditId)
+          )
+        )
+        || (
+          request.resource.data.targetType == 'catalog'
+          && request.resource.data.action == 'catalog.import'
+          && linkedMethodWrite(auditId, request.resource.data.affectedIds[0])
+        )
+        || (
+          request.resource.data.targetType == 'course'
+          && request.resource.data.action in ['course.create', 'course.update', 'course.publish', 'course.unpublish']
+          && linkedCourseWrite(auditId, request.resource.data.targetId)
+        )
+        || (
+          request.resource.data.targetType == 'course'
+          && request.resource.data.action == 'course.delete'
+          && linkedDelete('courses', 'course', request.resource.data.targetId, auditId)
+        )
+        || (
+          request.resource.data.targetType == 'admin'
+          && request.resource.data.action == 'admin.add'
+          && linkedAdminAdd(auditId, request.resource.data.targetId)
+        )
+        || (
+          request.resource.data.targetType == 'admin'
+          && request.resource.data.action == 'admin.remove'
+          && linkedDelete('admins', 'admin', request.resource.data.targetId, auditId)
+        );
+    }
+
     match /methods/{methodId} {
       allow read: if true;
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isAdmin() && validMethodMutation(methodId);
+      allow delete: if isAdmin() && validDeleteAudit('method', methodId, resource.data, ['method.delete']);
     }
 
     match /courses/{courseId} {
       allow read: if true;
-      allow create, update, delete: if isAdmin();
+      allow create, update: if isAdmin() && validCourseMutation(courseId);
+      allow delete: if isAdmin() && validDeleteAudit('course', courseId, resource.data, ['course.delete']);
     }
 
     match /admins/{adminId} {
       allow get: if isAdmin() && (isBootstrapAdmin() || owns(adminId));
       allow list: if isBootstrapAdmin();
       allow create: if isBootstrapAdmin()
-        && request.resource.data.keys().hasOnly(['email', 'createdAt', 'createdBy'])
+        && request.resource.data.keys().hasOnly([
+          'email', 'createdAt', 'createdBy', 'auditId', 'nextAuditId'
+        ])
         && request.resource.data.email is string
         && request.resource.data.email.size() > 0
         && request.resource.data.email.size() <= 254
         && request.resource.data.createdAt == request.time
-        && request.resource.data.createdBy == request.auth.uid;
+        && request.resource.data.createdBy == request.auth.uid
+        && validAdminCreation(adminId);
       allow update: if false;
       allow delete: if isBootstrapAdmin()
         && adminId != request.auth.uid
-        && resource.data.email != 'guocheju@gmail.com';
+        && resource.data.email != 'guocheju@gmail.com'
+        && validDeleteAudit('admin', adminId, resource.data, ['admin.remove']);
     }
 
     match /adminAudit/{auditId} {
       allow get, list: if isAdmin();
-      allow create: if isAdmin() && validAdminAuditEntry();
+      allow create: if isAdmin()
+        && validAuditId(auditId)
+        && validAdminAuditEntry()
+        && auditEntryHasLinkedMutation(auditId);
       allow update, delete: if false;
     }
 

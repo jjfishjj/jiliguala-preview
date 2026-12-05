@@ -24,9 +24,9 @@ function setMessage(element, text, success = false) {
 
 function values(id) { return document.querySelector(id); }
 
-function auditEntryData(user, { action, targetType, targetId, targetLabel, summary }) {
+function auditEntryData(user, { action, targetType, targetId, targetLabel, summary, affectedIds }) {
   if (!user) throw new Error("admin-auth-required");
-  return {
+  const entry = {
     action,
     targetType,
     targetId: String(targetId).slice(0, 128),
@@ -36,11 +36,27 @@ function auditEntryData(user, { action, targetType, targetId, targetLabel, summa
     actorEmail: user.email || "",
     createdAt: serverTimestamp()
   };
+  if (Array.isArray(affectedIds)) entry.affectedIds = affectedIds;
+  return entry;
 }
 
-function addAuditEntry(batch, entry) {
-  const auditRef = doc(collection(db, "adminAudit"));
-  batch.set(auditRef, auditEntryData(auth.currentUser, entry));
+function addAuditEntry(batch, entry, { auditId = null, includeNext = true } = {}) {
+  const id = auditId || doc(collection(db, "adminAudit")).id;
+  batch.set(doc(db, "adminAudit", id), auditEntryData(auth.currentUser, entry));
+  return includeNext
+    ? { auditId: id, nextAuditId: doc(collection(db, "adminAudit")).id }
+    : { auditId: id };
+}
+
+function createAuditLink() {
+  return {
+    auditId: doc(collection(db, "adminAudit")).id,
+    nextAuditId: doc(collection(db, "adminAudit")).id
+  };
+}
+
+function legacyDeleteAuditId(targetType, targetId) {
+  return `legacy_${targetType}_delete__${targetId}`;
 }
 
 async function loadAuditLog() {
@@ -285,9 +301,17 @@ function renderCourses() {
 function updateMethodCourses(methodId, batch) {
   const selected = new Set([...document.querySelectorAll('[name="method-course"]:checked')].map(input => input.value));
   courses.forEach(course => {
-    const ids = (course.methodIds || []).filter(id => id !== methodId);
+    const previousIds = course.methodIds || [];
+    const ids = previousIds.filter(id => id !== methodId);
     if (selected.has(course.id)) ids.push(methodId);
-    batch.set(doc(db, "courses", course.id), { methodIds: ids, updatedAt: serverTimestamp() }, { merge: true });
+    if (ids.length === previousIds.length && ids.every((id, index) => id === previousIds[index])) return;
+    const auditLink = addAuditEntry(batch, {
+      action: "course.update", targetType: "course", targetId: course.id,
+      targetLabel: course.title, summary: "同步方法與課程關聯"
+    });
+    batch.set(doc(db, "courses", course.id), {
+      methodIds: ids, updatedAt: serverTimestamp(), ...auditLink
+    }, { merge: true });
   });
 }
 
@@ -305,12 +329,14 @@ async function loadDefaultMethods() {
 async function authorize(user) {
   const adminRef = doc(db, "admins", user.uid);
   if (user.email?.toLowerCase() === bootstrapEmail) {
-    const auditRef = doc(collection(db, "adminAudit"));
     await runTransaction(db, async transaction => {
       const assigned = await transaction.get(adminRef);
       if (!assigned.exists()) {
-        transaction.set(adminRef, { email: user.email, createdAt: serverTimestamp(), createdBy: user.uid });
-        transaction.set(auditRef, auditEntryData(user, {
+        const auditLink = createAuditLink();
+        transaction.set(adminRef, {
+          email: user.email, createdAt: serverTimestamp(), createdBy: user.uid, ...auditLink
+        });
+        transaction.set(doc(db, "adminAudit", auditLink.auditId), auditEntryData(user, {
           action: "admin.add", targetType: "admin", targetId: user.uid,
           targetLabel: user.email, summary: "初始化初始管理員"
         }));
@@ -373,15 +399,13 @@ form.addEventListener("submit", async event => {
     const existing = methods.some(method => method.id === id);
     const data = methodFromForm();
     const batch = writeBatch(db);
-    batch.set(doc(db, "methods", id), data, { merge: true });
-    updateMethodCourses(id, batch);
-    addAuditEntry(batch, {
+    const auditLink = addAuditEntry(batch, {
       action: existing ? "method.update" : "method.create",
-      targetType: "method",
-      targetId: id,
-      targetLabel: data.title,
+      targetType: "method", targetId: id, targetLabel: data.title,
       summary: existing ? "更新方法內容與課程關聯" : "新增學習方法"
     });
+    batch.set(doc(db, "methods", id), { ...data, ...auditLink }, { merge: true });
+    updateMethodCourses(id, batch);
     await batch.commit();
     setMessage(message, "方法已儲存並同步到網站。", true);
     await loadContent();
@@ -398,8 +422,13 @@ values("#method-list").addEventListener("click", async event => {
   if (button.dataset.action === "toggle") {
     const published = method.published === false;
     const batch = writeBatch(db);
-    batch.set(doc(db, "methods", method.id), { published, updatedAt: serverTimestamp() }, { merge: true });
-    addAuditEntry(batch, { action: published ? "method.publish" : "method.unpublish", targetType: "method", targetId: method.id, targetLabel: method.title, summary: published ? "上架方法" : "下架方法" });
+    const auditLink = addAuditEntry(batch, {
+      action: published ? "method.publish" : "method.unpublish", targetType: "method",
+      targetId: method.id, targetLabel: method.title, summary: published ? "上架方法" : "下架方法"
+    });
+    batch.set(doc(db, "methods", method.id), {
+      published, updatedAt: serverTimestamp(), ...auditLink
+    }, { merge: true });
     await batch.commit();
     await loadContent();
     await loadAuditLog();
@@ -408,11 +437,20 @@ values("#method-list").addEventListener("click", async event => {
   if (button.dataset.action === "delete" && window.confirm(`確定刪除「${method.title}」？`)) {
     const batch = writeBatch(db);
     if (defaultIds.has(method.id)) {
-      batch.set(doc(db, "methods", method.id), { published: false, updatedAt: serverTimestamp() }, { merge: true });
+      const auditLink = addAuditEntry(batch, {
+        action: "method.delete", targetType: "method", targetId: method.id,
+        targetLabel: method.title, summary: "內建方法改為下架"
+      });
+      batch.set(doc(db, "methods", method.id), {
+        published: false, updatedAt: serverTimestamp(), ...auditLink
+      }, { merge: true });
     } else {
+      addAuditEntry(batch, {
+        action: "method.delete", targetType: "method", targetId: method.id,
+        targetLabel: method.title, summary: "刪除自訂方法"
+      }, { auditId: method.nextAuditId || legacyDeleteAuditId("method", method.id), includeNext: false });
       batch.delete(doc(db, "methods", method.id));
     }
-    addAuditEntry(batch, { action: "method.delete", targetType: "method", targetId: method.id, targetLabel: method.title, summary: defaultIds.has(method.id) ? "內建方法改為下架" : "刪除自訂方法" });
     await batch.commit();
     await loadContent();
     await loadAuditLog();
@@ -424,11 +462,19 @@ values("#seed-methods").addEventListener("click", async () => {
   try {
     const defaults = await loadDefaultMethods();
     const batch = writeBatch(db);
+    const catalogAudit = addAuditEntry(batch, {
+      action: "catalog.import", targetType: "catalog", targetId: "built-in-methods",
+      targetLabel: "內建方法目錄", summary: `匯入或更新 ${defaults.length} 種方法`,
+      affectedIds: defaults.map(method => method.id)
+    }, { includeNext: false });
     defaults.forEach((method, index) => {
       const { id, ...data } = method;
-      batch.set(doc(db, "methods", id), { ...data, sortOrder: index, published: true, updatedAt: serverTimestamp() }, { merge: true });
+      batch.set(doc(db, "methods", id), {
+        ...data, sortOrder: index, published: true, updatedAt: serverTimestamp(),
+        auditId: catalogAudit.auditId,
+        nextAuditId: doc(collection(db, "adminAudit")).id
+      }, { merge: true });
     });
-    addAuditEntry(batch, { action: "catalog.import", targetType: "catalog", targetId: "built-in-methods", targetLabel: "內建方法目錄", summary: `匯入或更新 ${defaults.length} 種方法` });
     await batch.commit();
     await loadContent();
     await loadAuditLog();
@@ -452,12 +498,12 @@ courseForm.addEventListener("submit", async event => {
       updatedAt: serverTimestamp()
     };
     const batch = writeBatch(db);
-    batch.set(doc(db, "courses", id), data, { merge: true });
-    addAuditEntry(batch, {
+    const auditLink = addAuditEntry(batch, {
       action: existing ? "course.update" : "course.create", targetType: "course",
       targetId: id, targetLabel: data.title,
       summary: existing ? "更新課程內容與方法順序" : "新增課程"
     });
+    batch.set(doc(db, "courses", id), { ...data, ...auditLink }, { merge: true });
     await batch.commit();
     setMessage(values("#course-message"), "課程與方法順序已儲存。", true);
     await loadContent();
@@ -474,12 +520,14 @@ values("#course-list").addEventListener("click", async event => {
   if (button.dataset.action === "toggle-course") {
     const published = course.published === false;
     const batch = writeBatch(db);
-    batch.set(doc(db, "courses", course.id), { published, updatedAt: serverTimestamp() }, { merge: true });
-    addAuditEntry(batch, {
+    const auditLink = addAuditEntry(batch, {
       action: published ? "course.publish" : "course.unpublish", targetType: "course",
       targetId: course.id, targetLabel: course.title,
       summary: published ? "上架課程" : "下架課程"
     });
+    batch.set(doc(db, "courses", course.id), {
+      published, updatedAt: serverTimestamp(), ...auditLink
+    }, { merge: true });
     await batch.commit();
     await loadContent();
     await loadAuditLog();
