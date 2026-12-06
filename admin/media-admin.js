@@ -140,7 +140,7 @@ function setMethods(methods) {
 
 async function refreshHeroPreview() {
   const preview = byId("hero-image-preview");
-  const fallback = new URL("../brand/hero-frog.png", window.location.href).href;
+  const fallback = new URL("../brand/hero-frog.webp", window.location.href).href;
   try {
     const [url, metadata] = await Promise.all([getDownloadURL(heroRef), getMetadata(heroRef)]);
     preview.onerror = () => { preview.onerror = null; preview.src = fallback; };
@@ -212,7 +212,7 @@ async function uploadHero() {
     const snapshot = await uploadWithProgress(file, "site-images/homepage/hero", progress);
     const [url, metadata] = await Promise.all([getDownloadURL(snapshot.ref), getMetadata(snapshot.ref)]);
     const preview = byId("hero-image-preview");
-    preview.onerror = () => { preview.onerror = null; preview.src = "../brand/hero-frog.png"; };
+    preview.onerror = () => { preview.onerror = null; preview.src = "../brand/hero-frog.webp"; };
     preview.src = versionedUrl(url, metadata.updated);
     byId("hero-image-file").value = "";
     setStatus(status, "首頁主視覺已更新。", true);
@@ -226,7 +226,7 @@ async function removeHero() {
   if (!window.confirm("移除已上傳的首頁主視覺？網站會改用原本的預設圖片。")) return;
   try {
     await deleteObject(heroRef);
-    byId("hero-image-preview").src = "../brand/hero-frog.png";
+    byId("hero-image-preview").src = "../brand/hero-frog.webp";
     setStatus(status, "已移除上傳圖片，網站會使用預設圖。", true);
   } catch (error) {
     setStatus(status, displayStorageError(error));

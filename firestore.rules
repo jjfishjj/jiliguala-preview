@@ -141,6 +141,24 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time;
     }
 
+    function validVarkScores(scores) {
+      return scores is map
+        && scores.keys().hasAll(['visual', 'auditory', 'readWrite', 'kinesthetic'])
+        && scores.keys().hasOnly(['visual', 'auditory', 'readWrite', 'kinesthetic'])
+        && scores.visual is int && scores.visual >= 0 && scores.visual <= 12
+        && scores.auditory is int && scores.auditory >= 0 && scores.auditory <= 12
+        && scores.readWrite is int && scores.readWrite >= 0 && scores.readWrite <= 12
+        && scores.kinesthetic is int && scores.kinesthetic >= 0 && scores.kinesthetic <= 12
+        && scores.visual + scores.auditory + scores.readWrite + scores.kinesthetic == 12;
+    }
+
+    function validVarkResult() {
+      return request.resource.data.keys().hasAll(['scores', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['scores', 'createdAt'])
+        && validVarkScores(request.resource.data.scores)
+        && request.resource.data.createdAt == request.time;
+    }
+
     function linkedMethodWrite(auditId, methodId) {
       let path = targetPath('methods', methodId);
       return existsAfter(path)
@@ -248,6 +266,12 @@ service cloud.firestore {
         && validAuditId(auditId)
         && validAdminAuditEntry()
         && auditEntryHasLinkedMutation(auditId);
+      allow update, delete: if false;
+    }
+
+    match /varkResults/{resultId} {
+      allow create: if request.auth == null && validVarkResult();
+      allow get, list: if isAdmin();
       allow update, delete: if false;
     }
 

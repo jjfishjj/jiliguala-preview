@@ -73,6 +73,9 @@ fieldset input,.publish-toggle input { width:auto; }
 .analytics-track { height:7px; overflow:hidden; border-radius:8px; background:#e5e9e2; }
 .analytics-track i { display:block; height:100%; background:var(--orange); }
 .analytics-bar strong { color:var(--green); text-align:right; font-size:10px; }
+.analytics-empty { margin:12px 0 0; color:var(--muted); font-size:11px; line-height:1.6; }
+.admin-trend div { min-width:0; }
+.admin-trend span { white-space:nowrap; }
 .course-workspace { margin-top:20px; display:grid; grid-template-columns:minmax(300px,.8fr) minmax(380px,1.2fr); gap:24px; align-items:start; }
 .course-form { display:grid; gap:14px; }
 .course-form select[multiple] { min-height:210px; }
