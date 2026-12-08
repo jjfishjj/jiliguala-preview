@@ -46,7 +46,9 @@
   }
 
   function makeCard(post, index) {
-    const article = make("article", `journal-card journal-card-${Number(post.theme ?? index) % 4}`);
+    const imagePath = typeof post.image === "string" ? post.image.trim() : "";
+    const imageClass = imagePath ? " journal-card-with-image" : "";
+    const article = make("article", `journal-card journal-card-${Number(post.theme ?? index) % 4}${imageClass}`);
     const link = make("a");
     link.href = post.url;
     const category = make("span", "card-category", post.category || "記憶練習");
@@ -63,6 +65,14 @@
     footer.append(time, read);
     link.append(category, number);
     if (post.kind === "daily") link.append(make("span", "daily-label", "每日心得"));
+    if (imagePath) {
+      const image = make("img", "journal-card-image");
+      image.src = imagePath;
+      image.alt = "";
+      image.loading = "lazy";
+      image.decoding = "async";
+      link.append(image);
+    }
     link.append(title, excerpt, footer);
     article.append(link);
     return article;

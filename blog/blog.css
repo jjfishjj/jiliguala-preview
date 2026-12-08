@@ -72,6 +72,9 @@
 .card-footer > span { color: #43684d; font-weight: 900; }
 .card-footer b { margin-left: 5px; color: #a67f3c; font-size: 13px; }
 .journal-card .daily-label { position: absolute; top: 15px; right: 44px; padding: 4px 6px; border-radius: 3px; color: #34604b; background: #e1ecd9; font-size: 8px; font-weight: 900; }
+.journal-card-with-image, .journal-card-with-image > a { min-height: 285px; }
+.journal-card-image { width: 100%; aspect-ratio: 16 / 9; display: block; margin: 12px 0 0; border-radius: 5px; object-fit: cover; background: #ebece4; }
+.journal-card-with-image h3 { max-width: 100%; margin-top: 14px; }
 .journal-empty { padding: 36px 10px; color: #7b887d; text-align: center; font-size: 12px; }
 .journal-vark { width: min(1080px, calc(100% - 64px)); min-height: 200px; margin: 72px auto 0; padding: 32px 38px; display: grid; grid-template-columns: 86px 1fr auto; align-items: center; gap: 25px; border-radius: 10px; color: #f7f7ed; background: #263e33; }
 .vark-mini-mark { width: 73px; height: 73px; display: grid; grid-template-columns: 1fr 1fr; align-items: center; justify-items: center; padding: 8px; border: 1px solid rgba(238, 239, 221, .28); border-radius: 50%; color: #e7d18b; font: 900 13px ui-monospace, monospace; transform: rotate(-8deg); }
@@ -119,6 +122,9 @@
 .daily-vark-aural { background: #f7f4e9; }
 .daily-vark-readwrite { background: #f1f5f3; }
 .daily-vark-kinesthetic { background: #f7f1ec; }
+.daily-article-illustration { margin: 26px 0 30px; }
+.daily-article-illustration img { width: 100%; height: auto; display: block; aspect-ratio: 3 / 2; border-radius: 14px; object-fit: cover; background: #ebece4; }
+.daily-article-illustration figcaption { margin-top: 9px; color: #7c877d; font-size: 10px; line-height: 1.7; text-align: center; }
 .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip: rect(1px, 1px, 1px, 1px) !important; white-space: nowrap !important; }
 
 @media (max-width: 950px) {
@@ -159,6 +165,7 @@
   .journal-search { width: 100%; min-height: 40px; }
   .journal-grid { grid-template-columns: 1fr; gap: 9px; }
   .journal-card, .journal-card > a { min-height: 194px; }
+  .journal-card-with-image, .journal-card-with-image > a { min-height: 280px; }
   .journal-card > a { padding: 18px; }
   .journal-card h3 { max-width: 85%; margin-top: 18px; font-size: 16px; }
   .journal-card p { max-width: 94%; font-size: 10px; }
