@@ -1,0 +1,43 @@
+[
+  {
+    "id": "daily-2026-12-08",
+    "title": "先別急著重看：用四個外語詞練一次提取回想",
+    "excerpt": "先合上筆記、回想四個外語詞，再回到原文核對。從一輪小練習分辨「眼熟」和「能想起來」，替下一次複習找到方向。",
+    "category": "回想與複習",
+    "strategy": "提取練習",
+    "date": "2026-12-08",
+    "url": "./articles/daily-2026-12-08.html",
+    "kind": "daily",
+    "theme": 0
+  },
+  {
+    "id": "contrast-table",
+    "title": "相似概念別混在一起：做一張差異對照表",
+    "excerpt": "用共同點、關鍵差異、例子與邊界，整理容易混淆的概念。",
+    "category": "比較與整理",
+    "date": "2026-12-05",
+    "url": "./articles/contrast-table.html",
+    "kind": "guide",
+    "theme": 2
+  },
+  {
+    "id": "number-coding",
+    "title": "把數字變成畫面：數字轉碼法的入門練習",
+    "excerpt": "把短數字分組，配上個人熟悉的圖像或聲音，再從線索還原。",
+    "category": "數字與聯想",
+    "date": "2026-12-05",
+    "url": "./articles/number-coding.html",
+    "kind": "guide",
+    "theme": 1
+  },
+  {
+    "id": "memory-palace",
+    "title": "把清單放進熟悉路線：記憶宮殿五站練習",
+    "excerpt": "用五個固定位置，替一小串重點安排清楚的回想路徑。",
+    "category": "圖像與空間",
+    "date": "2026-12-05",
+    "url": "./articles/memory-palace.html",
+    "kind": "guide",
+    "theme": 0
+  }
+]
