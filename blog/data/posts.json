@@ -1,5 +1,16 @@
 [
   {
+    "id": "daily-2026-12-19-pretesting",
+    "title": "先猜再看答案：把新知變成一個待解問題",
+    "excerpt": "用第一次去朋友家玩桌遊的情境，練習先猜再核對：在看新訊息前先提出預測，再依原文修正並回想。",
+    "category": "預測與生成",
+    "strategy": "先猜再核對",
+    "date": "2026-12-19",
+    "url": "./articles/daily-2026-12-19-pretesting.html",
+    "kind": "daily",
+    "theme": 0
+  },
+  {
     "id": "daily-2026-12-18-concept-map",
     "title": "記憶重點別各自散落：用關係圖把提醒串起來",
     "excerpt": "用社區讀書會的日常提醒練習概念圖：把重點和它們的關係畫在一起，再用不同 VARK 入口重建內容。",
