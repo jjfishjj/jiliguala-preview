@@ -1,5 +1,16 @@
 [
   {
+    "id": "daily-2026-12-24-event-segmentation",
+    "title": "一段語音聽完就混？在自然轉場處替內容切成小段",
+    "excerpt": "用一段週末散步語音練習事件分段：在場景或目標自然改變時切成小片段，替每段取短標題，再從標題回想內容。",
+    "category": "片段與轉場",
+    "strategy": "事件分段",
+    "date": "2026-12-24",
+    "url": "./articles/daily-2026-12-24-event-segmentation.html",
+    "kind": "daily",
+    "theme": 2
+  },
+  {
     "id": "daily-2026-12-23-confidence",
     "title": "背起來了還是只是眼熟？用信心標記找出該複習的點",
     "excerpt": "以社區植物交換日的志工備忘為例，先閉眼回想並標記把握度，再核對原文，優先修正「很肯定卻記錯」的細節。",
